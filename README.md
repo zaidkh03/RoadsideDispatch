@@ -28,11 +28,58 @@ A temporary, multi-dispatcher roadside dispatch board for a small team working i
 - Host and dispatcher computers connected to the same office Wi-Fi/Ethernet network.
 - The host computer remains powered on while the board is in use.
 
-## Expected local addresses
+## Stage 1 scaffold: install and run
 
-During development the host may run the app at `http://localhost:3000`.
+From the repository folder, install the project dependencies:
 
-For other computers on the office network, the host may be reached at:
+```powershell
+npm install
+```
+
+Start the development client and local server together:
+
+```powershell
+npm run dev
+```
+
+Open `http://127.0.0.1:5173` on the host computer. The API and Socket.IO shell run on `127.0.0.1:3000`; the Vite development server proxies those connections. Both bind to loopback in this stage, so other computers cannot connect yet.
+
+Run the checks:
+
+```powershell
+npm run lint
+npm run typecheck
+npm test
+```
+
+Build the client and start the production server with one command:
+
+```powershell
+npm start
+```
+
+This builds the client, compiles the server, and serves both from `http://127.0.0.1:3000`. Set `PORT` in a local `.env` file to change the port. Stage 1 requires `HOST=127.0.0.1` and rejects other bind addresses; LAN binding will be implemented and hardened in a later stage.
+
+The dashboard currently uses visibly labeled synthetic data. It does not accept call text, store operational data, calculate recommendations, or synchronize board changes. The Socket.IO connection indicator confirms connectivity only.
+
+LAN hosting and the matching Windows Firewall instructions will be configured in a later stage. Do not enable public access, router port forwarding, or public tunnels.
+
+The initial source layout is:
+
+```text
+src/client/             React dashboard and styles
+src/server/             Express health API and Socket.IO shell
+src/shared/domain/      Shared TypeScript contracts
+tests/                  Vitest smoke tests
+```
+
+`better-sqlite3` is the selected local database driver for a later stage. Version 13.2.0 was opened and queried in memory under the installed Node.js 24.15.0 runtime. The driver is installed, but Stage 1 creates no database file or schema.
+
+## Local addresses
+
+During development, the dashboard is at `http://127.0.0.1:5173`; the local API and Socket.IO shell use `127.0.0.1:3000` behind the Vite proxy. The production command serves the dashboard and server together at `http://127.0.0.1:3000`.
+
+After LAN hosting is configured in a later stage, other office computers will use the host's private IP, for example:
 
 `http://<HOST-LAN-IP>:3000`
 
