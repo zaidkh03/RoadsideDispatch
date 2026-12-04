@@ -14,6 +14,8 @@ import type {
   UpdateRosterInput,
   UpdateVehicleInput,
 } from "../shared/schemas/dispatch.js";
+import type { CreateCallInput } from "../shared/schemas/calls.js";
+import type { CallRecord } from "../shared/domain/calls.js";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -31,6 +33,7 @@ function json(method: string, body: unknown): RequestInit {
 
 export const dispatchApi = {
   loadState: () => request<DispatchState>("/api/state"),
+  createCall: (input: CreateCallInput) => request<CallRecord>("/api/calls", json("POST", input)),
   saveSettings: (settings: SettingsInput) => request<GeneralSettings>("/api/settings", json("PUT", settings)),
   createDriver: (input: CreateDriverInput) => request<DriverTemplate>("/api/drivers", json("POST", input)),
   updateDriver: (id: string, input: UpdateDriverInput) => request<DriverTemplate>(`/api/drivers/${encodeURIComponent(id)}`, json("PUT", input)),

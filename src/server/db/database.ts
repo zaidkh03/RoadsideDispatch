@@ -74,6 +74,37 @@ const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE calls (
+        id TEXT PRIMARY KEY,
+        shift_id TEXT NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
+        external_call_id TEXT CHECK (external_call_id IS NULL OR length(external_call_id) BETWEEN 1 AND 80),
+        source TEXT NOT NULL CHECK (source IN ('AAA', 'COD')),
+        work_type TEXT CHECK (work_type IS NULL OR length(work_type) <= 120),
+        service_code TEXT NOT NULL CHECK (service_code IN ('T1', 'T3', 'T4', 'T5', 'T6', 'T7')),
+        service_type TEXT NOT NULL CHECK (length(service_type) BETWEEN 1 AND 40),
+        pickup_address TEXT NOT NULL CHECK (length(pickup_address) BETWEEN 1 AND 300),
+        dropoff_address TEXT CHECK (dropoff_address IS NULL OR length(dropoff_address) BETWEEN 1 AND 300),
+        vehicle_description TEXT CHECK (vehicle_description IS NULL OR length(vehicle_description) <= 160),
+        drivetrain TEXT NOT NULL CHECK (drivetrain IN ('FWD', 'RWD', 'AWD/4WD', 'Unknown')),
+        emergency INTEGER NOT NULL CHECK (emergency IN (0, 1)),
+        tight_clearance INTEGER NOT NULL CHECK (tight_clearance IN (0, 1)),
+        highway INTEGER NOT NULL CHECK (highway IN (0, 1)),
+        notes TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Unassigned' CHECK (status = 'Unassigned'),
+        CHECK (
+          (service_code = 'T6' AND dropoff_address IS NOT NULL) OR
+          (service_code <> 'T6' AND dropoff_address IS NULL)
+        )
+      );
+      CREATE UNIQUE INDEX calls_external_id_per_shift
+        ON calls(shift_id, external_call_id COLLATE NOCASE) WHERE external_call_id IS NOT NULL;
+      CREATE INDEX calls_by_shift_created ON calls(shift_id, created_at, id);
+    `,
+  },
 ];
 
 export function createDatabase(databasePath = process.env.DATABASE_PATH ?? "./data/roadside-dispatch.sqlite"): Database.Database {

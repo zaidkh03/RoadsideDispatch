@@ -9,10 +9,13 @@ import type {
   UpdateDriverInput,
   UpdateVehicleInput,
 } from "../shared/schemas/dispatch.js";
+import type { CreateCallInput } from "../shared/schemas/calls.js";
 import { dispatchApi } from "./api.js";
 import { SettingsPanel } from "./features/settings/SettingsPanel.js";
 import { TemplatesPanel } from "./features/drivers/TemplatesPanel.js";
 import { ShiftPanel } from "./features/shifts/ShiftPanel.js";
+import { CallIntakePanel } from "./features/calls/CallIntakePanel.js";
+import { CallPoolPanel } from "./features/calls/CallPoolPanel.js";
 
 function statusText(status: ConnectionStatus): string {
   return status === "online" ? "Connected" : status === "offline" ? "Offline" : "Connecting";
@@ -126,6 +129,7 @@ export default function App() {
   const startShift = (assignments: Assignment[]) => runMutation("shift:start", () => dispatchApi.startShift(assignments)).then(() => undefined);
   const updateRoster = (shiftId: string, expectedRevision: number, assignments: Assignment[]) =>
     runMutation("shift:roster", () => dispatchApi.updateRoster(shiftId, { expectedRevision, assignments })).then(() => undefined);
+  const addCall = (input: CreateCallInput) => runMutation("call:create", () => dispatchApi.createCall(input)).then(() => undefined);
 
   return (
     <main className="app-shell">
@@ -163,26 +167,37 @@ export default function App() {
       {loading && !state ? (
         <section className="panel loading-panel" aria-live="polite">Loading local settings and roster…</section>
       ) : state ? (
-        <div className="workspace-grid">
-          <SettingsPanel key={state.settings.updatedAt} settings={state.settings} busy={pending === "settings"} onSave={saveSettings} />
-          <TemplatesPanel
-            drivers={state.drivers}
-            vehicles={state.vehicles}
-            pending={pending}
-            onCreateDriver={createDriver}
-            onUpdateDriver={updateDriver}
-            onCreateVehicle={createVehicle}
-            onUpdateVehicle={updateVehicle}
-          />
-          <ShiftPanel
-            drivers={state.drivers}
-            vehicles={state.vehicles}
-            shift={state.currentShift}
-            pending={pending}
-            onStart={startShift}
-            onUpdateRoster={(shift, assignments) => updateRoster(shift.id, shift.revision, assignments)}
-          />
-        </div>
+        <>
+          <div className="stage3-workspace-grid">
+            <CallIntakePanel hasActiveShift={Boolean(state.currentShift)} busy={pending === "call:create"} onAdd={addCall} />
+            <CallPoolPanel calls={state.calls} />
+            <div className="stage3-shift-column">
+              <ShiftPanel
+                drivers={state.drivers}
+                vehicles={state.vehicles}
+                shift={state.currentShift}
+                pending={pending}
+                onStart={startShift}
+                onUpdateRoster={(shift, assignments) => updateRoster(shift.id, shift.revision, assignments)}
+              />
+            </div>
+          </div>
+          <details className="configuration-details">
+            <summary>Settings and reusable driver / vehicle templates</summary>
+            <div className="workspace-grid configuration-grid">
+              <SettingsPanel key={state.settings.updatedAt} settings={state.settings} busy={pending === "settings"} onSave={saveSettings} />
+              <TemplatesPanel
+                drivers={state.drivers}
+                vehicles={state.vehicles}
+                pending={pending}
+                onCreateDriver={createDriver}
+                onUpdateDriver={updateDriver}
+                onCreateVehicle={createVehicle}
+                onUpdateVehicle={updateVehicle}
+              />
+            </div>
+          </details>
+        </>
       ) : (
         <section className="panel loading-panel">
           <h2>Local server unavailable</h2>
@@ -193,7 +208,7 @@ export default function App() {
 
       <section className="scope-note" aria-label="Stage scope">
         <span className="scope-mark" aria-hidden="true">i</span>
-        <p>Call intake and recommendations arrive in later stages. This screen manages local settings, reusable templates, and the current shift roster.</p>
+        <p>Calls are saved as unassigned records for the active shift. Driver assignment, queues, lifecycle actions, and recommendations arrive in later stages.</p>
       </section>
       <footer className="app-footer">
         <span>V1 · LOCAL HOST · 127.0.0.1</span>

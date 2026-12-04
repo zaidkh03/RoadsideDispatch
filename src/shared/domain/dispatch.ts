@@ -1,4 +1,5 @@
 import type { SettingsInput } from "../schemas/dispatch.js";
+import type { CallRecord } from "./calls.js";
 
 export type ConnectionStatus = "connecting" | "online" | "offline";
 export type TruckType = "Flatbed" | "Wheel-Lift" | "Light Service";
@@ -54,4 +55,5 @@ export interface DispatchState {
   drivers: DriverTemplate[];
   vehicles: VehicleTemplate[];
   currentShift: CurrentShift | null;
+  calls: CallRecord[];
 }

@@ -60,22 +60,32 @@ npm start
 
 This builds the client, compiles the server, and serves both from `http://127.0.0.1:3000`. Set `PORT` in a local `.env` file to change the port. The server requires `HOST=127.0.0.1` and rejects other bind addresses; LAN binding will be implemented and hardened in a later stage.
 
-Settings, driver templates, vehicle templates, and the active shift roster are stored in `data/roadside-dispatch.sqlite`. The database creates versioned migrations on first run. Settings and templates remain between shifts, and an active shift remains after an app restart. Driver and vehicle pairings belong to a shift, not to a driver template.
+Settings, driver templates, vehicle templates, the active shift roster, and the current shift call pool are stored in `data/roadside-dispatch.sqlite`. The database creates versioned migrations on first run. Settings and templates remain between shifts, and an active shift and its calls remain after an app restart. Driver and vehicle pairings belong to a shift, not to a driver template.
 
-First-run templates are clearly labeled synthetic examples. The End Shift & Clear Board action currently opens an informational preview only; it does not end a shift or delete records. Call intake, parser, driver job state, and recommendation logic are added in later stages.
+First-run templates are clearly labeled synthetic examples. The End Shift & Clear Board action currently opens an informational preview only; it does not end a shift or delete records.
+
+## Stage 3 call intake
+
+The AAA paste parser runs entirely in the browser. It reads only allowlisted operational fields and shows an editable preview before a call is accepted. The raw paste stays in browser memory, is never sent to the server, is not logged, and is cleared after a successful add. Member/contact names, phone numbers, benefit levels, payment details, PTA values, timestamps, and contact IDs are not returned by the parser or stored in SQLite. The API also rejects unknown payload fields such as `rawText`.
+
+Calls are saved as unassigned records linked to the active shift. The database schema stores only an internal ID, optional external call ID, source, work/service information, addresses, vehicle description, drivetrain, dispatcher context flags/notes, creation time, and unassigned status. An active shift and its call pool survive a browser refresh or local server restart. A call cannot be added without an active shift, and duplicate external call IDs in one shift are rejected. Stage 3 does not assign calls to drivers.
+
+The call intake has a primary AAA box, a T6-only drop-off box that reads only Street & City, and a context section for COD, emergency, clearance, highway, and operational notes. Review and correct the fields before adding a call. Only synthetic sample data is used in tests and starter templates.
+
+Driver lifecycle, timers, manual location updates, cancellation, completed cards, and call assignment are not part of this stage. The next recommended stage is **Stage 4 — Driver lifecycle, timers, location, cancellation, completed cards**.
 
 LAN hosting and the matching Windows Firewall instructions will be configured in a later stage. Do not enable public access, router port forwarding, or public tunnels.
 
 The source layout is:
 
 ```text
-src/client/             React dashboard, settings, templates, and shift UI
-src/server/db/          SQLite open, schema migrations, and seed data
-src/server/services/    Settings, template, and shift domain operations
+src/client/             React dashboard, browser-side call parser, call pool, and shift UI
+src/server/db/          SQLite open, schema migrations, and synthetic seed data
+src/server/services/    Settings, template, shift, and call-pool operations
 src/server/             Express API and Socket.IO state-change shell
-src/shared/domain/      Shared TypeScript contracts
-src/shared/schemas/     Runtime request validation
-tests/                  Vitest and Supertest tests
+src/shared/domain/      Shared TypeScript contracts and pure AAA parser
+src/shared/schemas/     Runtime request validation for API payloads
+tests/                  Vitest, Supertest, synthetic parser fixtures
 ```
 
 `better-sqlite3` 13.2.0 is the local SQLite driver. It was verified with an in-memory query under Node.js 24.15.0.

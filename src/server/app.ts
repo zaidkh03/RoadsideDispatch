@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import Database from "better-sqlite3";
 import { z } from "zod";
 import type { HealthResponse } from "../shared/domain/dispatch.js";
+import { createCallSchema } from "../shared/schemas/calls.js";
 import {
   createDriverSchema,
   createVehicleSchema,
@@ -39,6 +40,12 @@ export function createApp(options: AppOptions): Express {
 
   app.get("/api/state", (_request, response) => {
     response.json(service.getState());
+  });
+
+  app.post("/api/calls", (request, response) => {
+    const result = service.createCall(createCallSchema.parse(request.body));
+    notifyCommittedChange();
+    response.status(201).json(result);
   });
 
   app.put("/api/settings", (request, response) => {

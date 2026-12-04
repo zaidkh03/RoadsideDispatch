@@ -8,6 +8,7 @@ import type {
   ShiftRosterMember,
   VehicleTemplate,
 } from "../../shared/domain/dispatch.js";
+import type { CallRecord } from "../../shared/domain/calls.js";
 import type {
   Assignment,
   CreateDriverInput,
@@ -17,6 +18,7 @@ import type {
   UpdateRosterInput,
   UpdateVehicleInput,
 } from "../../shared/schemas/dispatch.js";
+import type { CreateCallInput } from "../../shared/schemas/calls.js";
 
 interface SettingsRow {
   station_address: string;
@@ -61,6 +63,26 @@ interface ShiftRow {
   assigned_at: string;
 }
 
+interface CallRow {
+  id: string;
+  shift_id: string;
+  external_call_id: string | null;
+  source: CallRecord["source"];
+  work_type: string | null;
+  service_code: CallRecord["serviceCode"];
+  service_type: string;
+  pickup_address: string;
+  dropoff_address: string | null;
+  vehicle_description: string | null;
+  drivetrain: CallRecord["drivetrain"];
+  emergency: number;
+  tight_clearance: number;
+  highway: number;
+  notes: string;
+  created_at: string;
+  status: "Unassigned";
+}
+
 export class DispatchServiceError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
@@ -77,7 +99,54 @@ export class DispatchService {
       drivers: this.getDrivers(),
       vehicles: this.getVehicles(),
       currentShift: this.getCurrentShift(),
+      calls: this.getCalls(),
     };
+  }
+
+  getCalls(): CallRecord[] {
+    const rows = this.database.prepare(`
+      SELECT c.* FROM calls c
+      JOIN shifts s ON s.id = c.shift_id
+      WHERE s.is_active = 1
+      ORDER BY c.created_at, c.id
+    `).all() as CallRow[];
+    return rows.map(mapCall);
+  }
+
+  createCall(input: CreateCallInput): CallRecord {
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    const transaction = this.database.transaction(() => {
+      const shift = this.database.prepare("SELECT id FROM shifts WHERE is_active = 1").get() as { id: string } | undefined;
+      if (!shift) throw new DispatchServiceError(409, "Start a shift before adding a call");
+      if (input.externalCallId) {
+        const duplicate = this.database.prepare(
+          "SELECT 1 FROM calls WHERE shift_id = ? AND external_call_id = ? COLLATE NOCASE",
+        ).get(shift.id, input.externalCallId);
+        if (duplicate) throw new DispatchServiceError(409, "A call with this ID already exists in the active shift");
+      }
+      this.database.prepare(`
+        INSERT INTO calls (
+          id, shift_id, external_call_id, source, work_type, service_code, service_type,
+          pickup_address, dropoff_address, vehicle_description, drivetrain,
+          emergency, tight_clearance, highway, notes, created_at, status
+        ) VALUES (
+          @id, @shiftId, @externalCallId, @source, @workType, @serviceCode, @serviceType,
+          @pickupAddress, @dropoffAddress, @vehicleDescription, @drivetrain,
+          @emergency, @tightClearance, @highway, @notes, @createdAt, 'Unassigned'
+        )
+      `).run({
+        id,
+        shiftId: shift.id,
+        ...input,
+        emergency: input.emergency ? 1 : 0,
+        tightClearance: input.tightClearance ? 1 : 0,
+        highway: input.highway ? 1 : 0,
+        createdAt,
+      });
+    });
+    transaction.immediate();
+    return this.getCall(id);
   }
 
   getSettings(): GeneralSettings {
@@ -251,6 +320,12 @@ export class DispatchService {
     return mapVehicle(row);
   }
 
+  private getCall(id: string): CallRecord {
+    const row = this.database.prepare("SELECT * FROM calls WHERE id = ?").get(id) as CallRow | undefined;
+    if (!row) throw new DispatchServiceError(404, "Call not found");
+    return mapCall(row);
+  }
+
   private validateAssignments(assignments: Assignment[], existing: Map<string, string>, allowExistingInactive: boolean): void {
     for (const assignment of assignments) {
       const driver = this.database.prepare("SELECT is_active FROM driver_templates WHERE id = ?").get(assignment.driverId) as { is_active: number } | undefined;
@@ -298,5 +373,27 @@ function mapVehicle(row: VehicleRow): VehicleTemplate {
     isActive: row.is_active === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapCall(row: CallRow): CallRecord {
+  return {
+    id: row.id,
+    shiftId: row.shift_id,
+    externalCallId: row.external_call_id,
+    source: row.source,
+    workType: row.work_type,
+    serviceCode: row.service_code,
+    serviceType: row.service_type,
+    pickupAddress: row.pickup_address,
+    dropoffAddress: row.dropoff_address,
+    vehicleDescription: row.vehicle_description,
+    drivetrain: row.drivetrain,
+    emergency: row.emergency === 1,
+    tightClearance: row.tight_clearance === 1,
+    highway: row.highway === 1,
+    notes: row.notes,
+    createdAt: row.created_at,
+    status: row.status,
   };
 }
