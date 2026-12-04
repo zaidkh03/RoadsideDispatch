@@ -1,5 +1,7 @@
-/** Minimal typed contracts used by the Stage 1 shell. Operational domain rules come later. */
+import type { SettingsInput } from "../schemas/dispatch.js";
+
 export type ConnectionStatus = "connecting" | "online" | "offline";
+export type TruckType = "Flatbed" | "Wheel-Lift" | "Light Service";
 
 export interface HealthResponse {
   status: "ok";
@@ -7,19 +9,49 @@ export interface HealthResponse {
   mode: "development" | "production";
 }
 
-export interface MockDriverLane {
-  id: string;
-  label: string;
-  vehicle: string;
-  truckType: "Flatbed" | "Wheel-Lift" | "Light Service";
-  status: "Available" | "Busy";
-  locationLabel: string;
+export interface GeneralSettings extends SettingsInput {
+  updatedAt: string;
 }
 
-export interface MockRecommendation {
+export interface DriverTemplate {
   id: string;
-  rank: number;
-  callLabel: string;
-  summary: string;
-  state: "Provisional mock";
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VehicleTemplate {
+  id: string;
+  label: string;
+  truckType: TruckType;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssignmentInput {
+  driverId: string;
+  vehicleId: string;
+}
+
+export interface ShiftRosterMember extends AssignmentInput {
+  driverName: string;
+  vehicleLabel: string;
+  truckType: TruckType;
+  assignedAt: string;
+}
+
+export interface CurrentShift {
+  id: string;
+  startedAt: string;
+  revision: number;
+  assignments: ShiftRosterMember[];
+}
+
+export interface DispatchState {
+  settings: GeneralSettings;
+  drivers: DriverTemplate[];
+  vehicles: VehicleTemplate[];
+  currentShift: CurrentShift | null;
 }

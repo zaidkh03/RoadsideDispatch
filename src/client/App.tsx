@@ -1,55 +1,18 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { io } from "socket.io-client";
+import type { ConnectionStatus, DispatchState, HealthResponse } from "../shared/domain/dispatch.js";
 import type {
-  ConnectionStatus,
-  HealthResponse,
-  MockDriverLane,
-  MockRecommendation,
-} from "../shared/domain/dispatch.js";
-
-const mockDrivers: MockDriverLane[] = [
-  {
-    id: "mock-driver-01",
-    label: "Driver Mock 01",
-    vehicle: "Truck 21",
-    truckType: "Flatbed",
-    status: "Available",
-    locationLabel: "Mock station location",
-  },
-  {
-    id: "mock-driver-02",
-    label: "Driver Mock 02",
-    vehicle: "Truck 22",
-    truckType: "Wheel-Lift",
-    status: "Busy",
-    locationLabel: "Mock pickup area",
-  },
-  {
-    id: "mock-driver-03",
-    label: "Driver Mock 03",
-    vehicle: "Truck 23",
-    truckType: "Light Service",
-    status: "Available",
-    locationLabel: "Mock station location",
-  },
-];
-
-const mockRecommendations: MockRecommendation[] = [
-  {
-    id: "mock-call-1001",
-    rank: 1,
-    callLabel: "DEMO-1001 · T6 Tow",
-    summary: "Sample candidate · route not checked",
-    state: "Provisional mock",
-  },
-  {
-    id: "mock-call-1002",
-    rank: 2,
-    callLabel: "DEMO-1002 · T3 Battery",
-    summary: "Sample candidate · route not checked",
-    state: "Provisional mock",
-  },
-];
+  Assignment,
+  CreateDriverInput,
+  CreateVehicleInput,
+  SettingsInput,
+  UpdateDriverInput,
+  UpdateVehicleInput,
+} from "../shared/schemas/dispatch.js";
+import { dispatchApi } from "./api.js";
+import { SettingsPanel } from "./features/settings/SettingsPanel.js";
+import { TemplatesPanel } from "./features/drivers/TemplatesPanel.js";
+import { ShiftPanel } from "./features/shifts/ShiftPanel.js";
 
 function statusText(status: ConnectionStatus): string {
   return status === "online" ? "Connected" : status === "offline" ? "Offline" : "Connecting";
@@ -65,13 +28,33 @@ function StatusPill({ label, status }: { label: string; status: ConnectionStatus
 }
 
 export default function App() {
+  const [state, setState] = useState<DispatchState | null>(null);
   const [serverStatus, setServerStatus] = useState<ConnectionStatus>("connecting");
   const [socketStatus, setSocketStatus] = useState<ConnectionStatus>("connecting");
   const [serverMode, setServerMode] = useState<HealthResponse["mode"]>("development");
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const refreshState = useCallback(async () => {
+    try {
+      const nextState = await dispatchApi.loadState();
+      setState(nextState);
+      setServerStatus("online");
+      setErrorMessage(null);
+      return nextState;
+    } catch (error) {
+      setServerStatus("offline");
+      setErrorMessage(error instanceof Error ? error.message : "Could not load saved board data.");
+      throw error;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
-
     const checkServer = async () => {
       try {
         const response = await fetch("/api/health");
@@ -86,28 +69,63 @@ export default function App() {
       }
     };
 
+    const initialLoad = window.setTimeout(() => void refreshState().catch(() => undefined), 0);
     void checkServer();
     const interval = window.setInterval(() => void checkServer(), 10_000);
     const socket = io({ autoConnect: true, reconnection: true });
-    const onConnect = () => setSocketStatus("online");
+    const onConnect = () => {
+      setSocketStatus("online");
+      void refreshState().catch(() => undefined);
+    };
     const onDisconnect = () => setSocketStatus("offline");
     const onReconnectAttempt = () => setSocketStatus("connecting");
+    const onStateChanged = () => void refreshState().catch(() => undefined);
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onDisconnect);
+    socket.on("state:changed", onStateChanged);
     socket.io.on("reconnect_attempt", onReconnectAttempt);
 
     return () => {
       active = false;
+      window.clearTimeout(initialLoad);
       window.clearInterval(interval);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onDisconnect);
+      socket.off("state:changed", onStateChanged);
       socket.io.off("reconnect_attempt", onReconnectAttempt);
       socket.disconnect();
     };
-  }, []);
+  }, [refreshState]);
+
+  const runMutation = async <T,>(label: string, action: () => Promise<T>): Promise<T> => {
+    setPending(label);
+    setErrorMessage(null);
+    setNotice(null);
+    try {
+      const result = await action();
+      await refreshState();
+      setNotice("Saved to this computer.");
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The change could not be saved.";
+      setErrorMessage(message);
+      throw error;
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const saveSettings = (settings: SettingsInput) => runMutation("settings", () => dispatchApi.saveSettings(settings)).then(() => undefined);
+  const createDriver = (input: CreateDriverInput) => runMutation("driver:create", () => dispatchApi.createDriver(input)).then(() => undefined);
+  const updateDriver = (id: string, input: UpdateDriverInput) => runMutation(`driver:${id}`, () => dispatchApi.updateDriver(id, input)).then(() => undefined);
+  const createVehicle = (input: CreateVehicleInput) => runMutation("vehicle:create", () => dispatchApi.createVehicle(input)).then(() => undefined);
+  const updateVehicle = (id: string, input: UpdateVehicleInput) => runMutation(`vehicle:${id}`, () => dispatchApi.updateVehicle(id, input)).then(() => undefined);
+  const startShift = (assignments: Assignment[]) => runMutation("shift:start", () => dispatchApi.startShift(assignments)).then(() => undefined);
+  const updateRoster = (shiftId: string, expectedRevision: number, assignments: Assignment[]) =>
+    runMutation("shift:roster", () => dispatchApi.updateRoster(shiftId, { expectedRevision, assignments })).then(() => undefined);
 
   return (
     <main className="app-shell">
@@ -120,7 +138,7 @@ export default function App() {
           </div>
         </div>
         <div className="topbar-meta">
-          <span className="demo-badge">SYNTHETIC MOCK DATA</span>
+          <span className="local-badge">LOCAL ONLY</span>
           <StatusPill label="Server" status={serverStatus} />
           <StatusPill label="Socket" status={socketStatus} />
           <span className="mode-label">{serverMode}</span>
@@ -129,106 +147,57 @@ export default function App() {
 
       <section className="shift-strip" aria-label="Shift status">
         <div className="shift-status">
-          <span className="shift-indicator" aria-hidden="true" />
+          <span className={`shift-indicator ${state?.currentShift ? "shift-active" : ""}`} aria-hidden="true" />
           <div>
             <span className="eyebrow">SHIFT STATUS</span>
-            <strong>Stage 1 shell · No active shift</strong>
+            <strong>{state?.currentShift ? `Active · started ${new Date(state.currentShift.startedAt).toLocaleString()}` : "No active shift"}</strong>
           </div>
         </div>
-        <p>Operational data and shift controls arrive in a later stage.</p>
-        <span className="board-revision">BOARD · DEMO</span>
+        <p>{state?.currentShift ? `${state.currentShift.assignments.length} drivers on the roster` : "Select drivers and vehicles to begin today's shift."}</p>
+        <span className="board-revision">{state?.currentShift ? `ROSTER REV ${state.currentShift.revision}` : "ROSTER · READY"}</span>
       </section>
 
-      <div className="dashboard-grid">
-        <section className="panel call-panel" aria-labelledby="new-call-heading">
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">INTAKE</p>
-              <h2 id="new-call-heading">New Call</h2>
-            </div>
-            <span className="step-label">01</span>
-          </div>
-          <div className="section-rule" />
-          <div className="placeholder-card">
-            <div className="placeholder-icon" aria-hidden="true">＋</div>
-            <h3>AAA Paste Parser</h3>
-            <p>Call intake and privacy-safe parsing are introduced in Stage 3.</p>
-            <span className="future-label">NOT ACTIVE IN STAGE 1</span>
-          </div>
-          <div className="privacy-note">
-            <span aria-hidden="true">●</span>
-            <p>No call text is collected or stored in this scaffold.</p>
-          </div>
-          <div className="panel-footnote">Add a call · parser and call pool come later</div>
-        </section>
+      {errorMessage && <div className="feedback-banner error-banner" role="alert">{errorMessage}</div>}
+      {notice && <div className="feedback-banner success-banner" role="status">{notice}</div>}
 
-        <section className="panel lanes-panel" aria-labelledby="lanes-heading">
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">FLEET OVERVIEW</p>
-              <h2 id="lanes-heading">Live Driver Lanes</h2>
-            </div>
-            <span className="count-badge">{mockDrivers.length} mock lanes</span>
-          </div>
-          <div className="section-rule" />
-          <div className="driver-list">
-            {mockDrivers.map((driver) => (
-              <article className="driver-card" key={driver.id}>
-                <div className="driver-card-top">
-                  <div>
-                    <h3>{driver.label}</h3>
-                    <p>{driver.vehicle} <span className="bullet-separator">·</span> {driver.truckType}</p>
-                  </div>
-                  <span className={`availability availability-${driver.status.toLowerCase()}`}>
-                    {driver.status}
-                  </span>
-                </div>
-                <div className="driver-location">
-                  <span className="location-dot" aria-hidden="true" />
-                  <span>{driver.locationLabel}</span>
-                  <span className="mock-tag">MOCK</span>
-                </div>
-              </article>
-            ))}
-          </div>
-          <div className="lane-caption">
-            <span className="caption-line" />
-            <span>Driver setup and live assignment controls come in later stages.</span>
-          </div>
+      {loading && !state ? (
+        <section className="panel loading-panel" aria-live="polite">Loading local settings and roster…</section>
+      ) : state ? (
+        <div className="workspace-grid">
+          <SettingsPanel key={state.settings.updatedAt} settings={state.settings} busy={pending === "settings"} onSave={saveSettings} />
+          <TemplatesPanel
+            drivers={state.drivers}
+            vehicles={state.vehicles}
+            pending={pending}
+            onCreateDriver={createDriver}
+            onUpdateDriver={updateDriver}
+            onCreateVehicle={createVehicle}
+            onUpdateVehicle={updateVehicle}
+          />
+          <ShiftPanel
+            drivers={state.drivers}
+            vehicles={state.vehicles}
+            shift={state.currentShift}
+            pending={pending}
+            onStart={startShift}
+            onUpdateRoster={(shift, assignments) => updateRoster(shift.id, shift.revision, assignments)}
+          />
+        </div>
+      ) : (
+        <section className="panel loading-panel">
+          <h2>Local server unavailable</h2>
+          <p>Saved settings and shift data could not be loaded.</p>
+          <button className="secondary-button" type="button" onClick={() => void refreshState().catch(() => undefined)}>Retry</button>
         </section>
+      )}
 
-        <section className="panel recommendations-panel" aria-labelledby="recommendations-heading">
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">DECISION SUPPORT</p>
-              <h2 id="recommendations-heading">Recommendations</h2>
-            </div>
-            <span className="sparkle-mark" aria-hidden="true">✳</span>
-          </div>
-          <div className="section-rule" />
-          <div className="recommendation-notice">
-            <span className="notice-mark" aria-hidden="true">i</span>
-            <p>Sample cards only. No ETA is calculated or implied.</p>
-          </div>
-          <div className="recommendation-list">
-            {mockRecommendations.map((recommendation) => (
-              <article className="recommendation-card" key={recommendation.id}>
-                <div className="rank">{String(recommendation.rank).padStart(2, "0")}</div>
-                <div className="recommendation-copy">
-                  <h3>{recommendation.callLabel}</h3>
-                  <p>{recommendation.summary}</p>
-                  <span className="provisional-label">{recommendation.state}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-          <div className="panel-footnote">Ranking logic and manual route inputs come later</div>
-        </section>
-      </div>
-
+      <section className="scope-note" aria-label="Stage scope">
+        <span className="scope-mark" aria-hidden="true">i</span>
+        <p>Call intake and recommendations arrive in later stages. This screen manages local settings, reusable templates, and the current shift roster.</p>
+      </section>
       <footer className="app-footer">
-        <span>V1 · LOCAL HOST SHELL</span>
-        <span>LAN access will be configured in a later stage.</span>
+        <span>V1 · LOCAL HOST · 127.0.0.1</span>
+        <span>Shift roster and reusable settings are saved in SQLite.</span>
       </footer>
     </main>
   );
